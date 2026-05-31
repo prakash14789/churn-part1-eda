@@ -1,102 +1,162 @@
 # Data Quality Report
 
-## Summary
-This report documents all data quality issues found across the 7 datasets 
-provided for the D2C churn intelligence project.
+## Overview
+
+A comprehensive data-quality audit was performed on all raw datasets prior to exploratory analysis. The audit focused on missing values, duplicate-like records, outliers, join integrity, date consistency, and potential data leakage risks that could affect downstream analysis and predictive modeling.
 
 ---
 
-## 1. customers.csv
-| Column | Issue | Count | Recommendation |
-|--------|-------|-------|----------------|
-| skin_type | Check for nulls | 401 | Impute with mode |
-| age_group | Check for nulls | 0 | Impute with mode |
-| Overall duplicates | Duplicate rows | 0 | Remove if any |
+## Missing Values
 
-**Notes:**
-- 2400 customers total
-- No orphan customer IDs found in orders
-- signup_date looks clean — no future dates
+### customers.csv
 
----
+| Column       | Missing Values | Missing % |
+| ------------ | -------------- | --------- |
+| loyalty_tier | 1,386          | 57.75%    |
+| skin_type    | 401            | 16.71%    |
 
-## 2. orders.csv
-| Column | Issue | Count | Recommendation |
-|--------|-------|-------|----------------|
-| rating | Nulls (unrated orders) | 80 | Keep as NaN, do not impute |
-| gross_amount | Negative values | 0 | Investigate — possible refund entries |
-| order_date | Future dates after snapshot | 1872 | Drop before modeling — leakage risk |
-| returned | Check nulls | 0 | Fill with 0 if missing |
+#### Observation
 
-**Notes:**
-- 10009 orders total across 2400 customers
-- Order date range: 2024-01-09 to 2025-11-29
-- Average orders per customer: ~4.2
+The `loyalty_tier` column contains a substantial number of missing values, affecting more than half of all customers. This likely represents customers who never enrolled in the loyalty program rather than a true data-quality failure.
+
+The `skin_type` column contains moderate missingness and appears to reflect customers who chose not to provide this information.
+
+#### Recommendation
+
+* Preserve missing `loyalty_tier` values as a meaningful business signal.
+* Create a separate "Not Provided" category for `skin_type` if required during modeling.
 
 ---
 
-## 3. support_tickets.csv
-| Column | Issue | Count | Recommendation |
-|--------|-------|-------|----------------|
-| resolution_hours | Nulls | 0 | Impute with median |
-| sentiment_score | Nulls | 0 | Impute with 0 (neutral) |
-| reopened | Check nulls | 0 | Fill with 0 |
+### orders.csv
 
-**Notes:**
-- 1921 tickets across 2400 customers
-- Some customers have 0 tickets — this is valid
+| Column | Missing Values | Missing % |
+| ------ | -------------- | --------- |
+| rating | 80             | 0.80%     |
 
----
+#### Observation
 
-## 4. web_events_snapshot.csv
-| Column | Issue | Count | Recommendation |
-|--------|-------|-------|----------------|
-| sessions_30d | Check for nulls | 0 | Fill with 0 |
-| campaign_clicks_30d | Check for nulls | 0 | Fill with 0 |
+Only a small proportion of orders lack customer ratings.
 
-**Notes:**
-- All 2400 customers have a web event record
-- snapshot_date is consistent: 2025-09-30 for all rows
+#### Recommendation
+
+* Calculate average ratings using available observations only.
+* Missing ratings do not represent a significant data-quality concern.
 
 ---
 
-## 5. churn_labels.csv
-| Column | Issue | Count | Recommendation |
-|--------|-------|-------|----------------|
-| Duplicates | Check | 0 | Remove if any |
-| churn_next_60d | Class imbalance | 46.96% churn | Use class_weight='balanced' in model |
+## Duplicate-Like Records
 
-**Notes:**
-- Overall churn rate: 46.96%
-- Split column present: train/val/test — use this for modeling
+The orders dataset contains intentionally duplicate-like records identified by order IDs ending with the `_DUP` suffix.
 
----
+#### Findings
 
-## 6. intervention_history.csv
-| Column | Issue | Count | Recommendation |
-|--------|-------|-------|----------------|
-| last_campaign_received | Nulls | 0 | Fill with 'none' |
-| last_campaign_cost | Nulls | 0 | Fill with 0 |
-| manual_priority_bucket | Nulls | 0 | Fill with 'unknown' |
+| Metric                | Value |
+| --------------------- | ----- |
+| Duplicate-like Orders | 12    |
 
----
+#### Observation
 
-## 7. rfm_modeling_snapshot.csv
-| Column | Issue | Count | Recommendation |
-|--------|-------|-------|----------------|
-| avg_resolution_hours_90d | Nulls (no tickets) | 0 | Fill with 0 |
-| avg_rating_180d | Nulls (no orders) | 0 | Fill with median |
+The number of duplicate-like records is small relative to the total order volume of 10,009 records.
 
-**LEAKAGE WARNING:**
-| Column | Risk | Action |
-|--------|------|--------|
-| churn_next_60d | THIS IS THE TARGET — direct leakage | Never use as input feature |
-| snapshot_date | Not a feature | Drop before modeling |
+#### Recommendation
+
+* Investigate whether these records represent true duplicates or business-specific scenarios before feature engineering.
+* Document any removal or retention decision.
 
 ---
 
-## Key Risks Summary
-1. Class imbalance in churn labels — use balanced class weights
-2. churn_next_60d in modeling snapshot must ONLY be used as target
-3. Nulls in resolution_hours and sentiment_score need imputation
-4. Customers with 0 orders do not appear in orders.csv — handle in joins
+## Outlier Analysis
+
+Order values were analyzed using the Interquartile Range (IQR) method.
+
+#### Findings
+
+| Metric                  | Value      |
+| ----------------------- | ---------- |
+| Q1                      | ₹431.83    |
+| Q3                      | ₹922.91    |
+| IQR                     | ₹491.08    |
+| Upper Outlier Threshold | ₹1,659.53  |
+| Maximum Order Value     | ₹24,789.38 |
+
+#### Observation
+
+The largest order value is approximately 15 times greater than the calculated outlier threshold, indicating the presence of extreme spending behavior.
+
+These observations may distort averages and monetary-based customer metrics.
+
+#### Recommendation
+
+* Consider log transformation or winsorization when building predictive models.
+* Retain the records during EDA because they may represent genuine high-value customers.
+
+---
+
+## Join Integrity Validation
+
+All datasets were validated using `customer_id` as the primary key.
+
+#### Findings
+
+| Dataset              | Missing Customer IDs |
+| -------------------- | -------------------- |
+| orders               | 0                    |
+| support_tickets      | 0                    |
+| web_events_snapshot  | 0                    |
+| churn_labels         | 0                    |
+| intervention_history | 0                    |
+
+#### Observation
+
+No join mismatches were identified.
+
+#### Recommendation
+
+* Customer-level integration can be performed safely using left joins from the customer table.
+
+---
+
+## Date Consistency and Leakage Checks
+
+Snapshot Date:
+
+**2025-09-30**
+
+A critical audit was performed to identify records that occur after the snapshot date.
+
+#### Findings
+
+| Metric               | Value  |
+| -------------------- | ------ |
+| Total Orders         | 10,009 |
+| Pre-Snapshot Orders  | 8,137  |
+| Post-Snapshot Orders | 1,872  |
+
+#### Observation
+
+Approximately 18.7% of all order records occur after the snapshot date.
+
+These records were used to construct churn labels and therefore contain future information that would not have been available at prediction time.
+
+#### Recommendation
+
+* Restrict all feature engineering to the 8,137 pre-snapshot orders.
+* Exclude all post-snapshot transactions from modeling inputs to prevent target leakage.
+
+---
+
+## Overall Assessment
+
+The datasets are generally clean, well-structured, and suitable for analysis.
+
+The most important data-quality considerations identified during the audit are:
+
+1. High missingness in loyalty-tier information (57.75%).
+2. Twelve duplicate-like order records requiring review.
+3. Extreme order-value outliers (maximum value ₹24,789.38).
+4. A substantial volume of post-snapshot orders (1,872 records) that must be excluded from feature creation.
+
+No join-integrity issues were detected, and all datasets can be reliably linked through `customer_id`.
+
+Overall, the data is suitable for exploratory analysis and predictive modeling once the identified risks are appropriately handled.
